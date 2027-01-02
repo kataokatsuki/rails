@@ -1,0 +1,96 @@
+diff --git a/Hammerspoon 2/Engine/JSCallback.swift b/Hammerspoon 2/Engine/JSCallback.swift
+index ee37f39f..6ec3de21 100644
+--- a/Hammerspoon 2/Engine/JSCallback.swift	
++++ b/Hammerspoon 2/Engine/JSCallback.swift	
+@@ -18,6 +18,11 @@ import JavaScriptCoreExtras
+ /// from JS. When JS GC collects the wrapper, the managed value becomes nil
+ /// and the owner can be freed.
+ ///
++/// The callback is also stored on the owner's JS wrapper, because the managed reference isn't
++/// reliable by itself: when JavaScriptCore marks in parallel, `ConcurrentPtrHashSet::add()` can
++/// report an owner it has just added as already visited. The GC then skips the owner's managed
++/// references, and collects the callback of an owner that's still reachable.
++///
+ /// **Key design:** the JSVirtualMachine is resolved from `value.context` at
+ /// init time, so construction works regardless of whether JS is actively
+ /// executing. This allows `detach(from:)` to work correctly even when called
+@@ -40,6 +45,9 @@ final class JSCallback {
+     private var managed: JSManagedValue?
+     private weak var vm: JSVirtualMachine?
+     private weak var context: JSContext?
++    /// The owner's JS wrapper. Held weakly, so it's nil once the wrapper has been collected.
++    private var ownerWrapper: JSManagedValue?
++    private let id = UUID().uuidString
+ 
+     /// Creates a JSCallback for a value passed through the JS→Swift bridge.
+     ///
+@@ -65,6 +73,7 @@ final class JSCallback {
+         self.managed = managedValue
+         self.vm = currentVM
+         self.context = context
++        store(value, on: owner)
+     }
+ 
+     /// The current JavaScript value. May return nil if the value has been garbage collected
+@@ -88,6 +97,10 @@ final class JSCallback {
+         guard let managed, let vm else { return }
+         vm.addManagedReference(managed, withOwner: newOwner)
+         vm.removeManagedReference(managed, withOwner: oldOwner)
++        if let value {
++            removeFromOwner()
++            store(value, on: newOwner)
++        }
+     }
+ 
+     /// Removes the VM-managed reference, allowing both the callback and owner to be collected.
+@@ -98,6 +111,7 @@ final class JSCallback {
+     func detach(from owner: AnyObject) {
+         guard let managed = managed else { return }
+         vm?.removeManagedReference(managed, withOwner: owner)
++        removeFromOwner()
+         self.managed = nil
+         self.vm = nil
+         DeferredManagedValueRelease.shared.add(managed, from: context)
+@@ -108,6 +122,42 @@ final class JSCallback {
+         // covers a scan that is already in flight, but that's the common case: the owner is
+         // usually gone too, and with it the wrapper whose scan could pick the value up again.
+         if let managed { DeferredManagedValueRelease.shared.add(managed, from: context) }
++        removeFromOwner()
++    }
++
++    // MARK: - Storage on the owner's wrapper
++
++    /// Stores the callback on the owner's JS wrapper, so the GC marks it whenever it marks the
++    /// wrapper. Both ends are in JS, so a callback that closes over its owner is an ordinary cycle
++    /// that the GC can collect.
++    private func store(_ function: JSValue, on owner: AnyObject) {
++        guard let context, let wrapper = JSValue(object: owner, in: context) else { return }
++        ownerWrapper = JSManagedValue(value: wrapper)
++        Self.setStored(function, on: wrapper, id: id)
++    }
++
++    private func removeFromOwner() {
++        if let wrapper = ownerWrapper?.value {
++            Self.setStored(nil, on: wrapper, id: id)
++        }
++        ownerWrapper = nil
++    }
++
++    /// The symbol keeps the callbacks out of property listings and Console completion. Reflect
++    /// returns false, rather than throwing, if the user has frozen the wrapper.
++    private static func setStored(_ function: JSValue?, on wrapper: JSValue, id: String) {
++        let script = """
++            (function(wrapper, id, callback) {
++                const key = Symbol.for("hs.callbacks");
++                if (callback === undefined) {
++                    delete wrapper[key]?.[id];
++                } else if (wrapper[key] || Reflect.defineProperty(wrapper, key, { value: {}, configurable: true })) {
++                    wrapper[key][id] = callback;
++                }
++            })
++            """
++        let arguments: [Any] = function.map { [wrapper, id, $0] } ?? [wrapper, id]
++        _ = wrapper.context?.evaluateScript(script)?.call(withArguments: arguments)
+     }
+ }
+ 

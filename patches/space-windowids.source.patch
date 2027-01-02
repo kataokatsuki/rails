@@ -1,0 +1,47 @@
+diff --git a/Hammerspoon 2/Engine/WindowStore/WindowServerSnapshot.swift b/Hammerspoon 2/Engine/WindowStore/WindowServerSnapshot.swift
+index a348ec4e..50ff8d62 100644
+--- a/Hammerspoon 2/Engine/WindowStore/WindowServerSnapshot.swift	
++++ b/Hammerspoon 2/Engine/WindowStore/WindowServerSnapshot.swift	
+@@ -99,6 +99,19 @@ nonisolated struct WindowServerSnapshot: Sendable {
+         return owners
+     }
+ 
++    /// The windows among `ids` that are in the normal window layer. Cheaper than a whole snapshot,
++    /// which describes every window on every Space.
++    static func normalLayerWindows(among ids: [CGWindowID]) -> Set<CGWindowID> {
++        // The array has to hold the window IDs themselves, not CFNumbers
++        var values = unsafe ids.map { unsafe UnsafeRawPointer(bitPattern: UInt($0)) }
++        guard let array = unsafe CFArrayCreate(kCFAllocatorDefault, &values, values.count, nil),
++              let info = CGWindowListCreateDescriptionFromArray(array) as? [[String: Any]] else { return [] }
++        return Set(info.compactMap { window in
++            guard (window[kCGWindowLayer as String] as? Int) == 0 else { return nil }
++            return window[kCGWindowNumber as String] as? CGWindowID
++        })
++    }
++
+     // MARK: - Single windows
+ 
+     /// The PID of the process that owns a window, or nil if the WindowServer has no such window.
+diff --git a/Hammerspoon 2/Modules/hs.screen/HSSpaces.swift b/Hammerspoon 2/Modules/hs.screen/HSSpaces.swift
+index 7d25c460..18b89e3d 100644
+--- a/Hammerspoon 2/Modules/hs.screen/HSSpaces.swift	
++++ b/Hammerspoon 2/Modules/hs.screen/HSSpaces.swift	
+@@ -114,15 +114,9 @@ final class HSSpaces {
+ 
+         // SkyLight lists every window on the space, including menus, the menu bar, panels, etc.
+         // Keep only those in the normal window layer, which is what users mean by "windows".
+-        let info = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
+-        let normalWindows = Set(info.compactMap { window -> CGWindowID? in
+-            guard (window[kCGWindowLayer as String] as? Int) == 0 else { return nil }
+-            return (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value
+-        })
+-
+-        return skyLight.windows(onSpace: spaceID)
+-            .filter { normalWindows.contains($0) }
+-            .map { Int($0) }
++        let windows = skyLight.windows(onSpace: spaceID)
++        let normalWindows = WindowServerSnapshot.normalLayerWindows(among: windows)
++        return windows.filter { normalWindows.contains($0) }.map { Int($0) }
+     }
+ 
+     /// The spaces a window is on

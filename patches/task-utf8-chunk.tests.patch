@@ -1,0 +1,58 @@
+diff --git a/Hammerspoon 2Tests/IntegrationTests/HSTaskIntegrationTests.swift b/Hammerspoon 2Tests/IntegrationTests/HSTaskIntegrationTests.swift
+index f4bf5b9a..d5b5e30b 100644
+--- a/Hammerspoon 2Tests/IntegrationTests/HSTaskIntegrationTests.swift	
++++ b/Hammerspoon 2Tests/IntegrationTests/HSTaskIntegrationTests.swift	
+@@ -742,6 +742,53 @@ import JavaScriptCore
+         #expect(capturedExitCode == 0, "Exit code should be 0")
+     }
+ 
++    @Test("A character whose bytes arrive in separate reads is kept", arguments: ["stdout", "stderr"])
++    func testSplitCharacter(stream: String) async {
++        let harness = JSTestHarness()
++        harness.loadModule(HSTaskModule.self, as: "task")
++
++        var finished = false
++        harness.registerCallback("onFinish") {
++            finished = true
++        }
++
++        // "あ" is E3 81 82. The task only writes the last byte once the bytes before it have been read.
++        harness.eval(#"""
++        var output = '';
++        var t = hs.task.create('/bin/sh', ['-c', String.raw`
++            [ "$0" = stderr ] && exec >&2
++            printf 'a\343\201'; read -r _; printf '\202b'
++        `, '\#(stream)'], () => __test_callback('onFinish'), null, (stream, data) => {
++            output += stream + ':' + data + ' ';
++            if (data === 'a') t.sendInput('\n');
++        }).start();
++        """#)
++
++        #expect(await harness.waitForAsync(timeout: 5.0) { finished }, "The task should finish")
++        #expect(harness.evalString("output") == "\(stream):a \(stream):あb ")
++        harness.eval("t.terminate()")
++        #expect(await harness.waitForTasksToComplete())
++    }
++
++    @Test("hs.task.runAsync() replaces bytes that aren't valid UTF-8")
++    func testRunInvalidUTF8() async {
++        let harness = JSTestHarness()
++        harness.loadModule(HSTaskModule.self, as: "task")
++
++        var result: String?
++        harness.registerCallback("onResolve") { (stdout: String) in
++            result = stdout
++        }
++
++        // An invalid byte, then output that ends part-way through a character
++        harness.eval(#"""
++        hs.task.shell(String.raw`printf 'a\377b\343\201'`).then(r => onResolve(r.stdout));
++        """#)
++
++        #expect(await harness.waitForAsync(timeout: 5.0) { result != nil }, "Promise should resolve")
++        #expect(result == "a\u{FFFD}b\u{FFFD}")
++    }
++
+     @Test("hs.task.runAsync() rejects on non-zero exit code")
+     func testRunRejectsOnFailure() async {
+         let harness = JSTestHarness()

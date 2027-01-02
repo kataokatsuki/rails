@@ -1,0 +1,138 @@
+# 置き場所: この file は .github/workflows/verify.yml、
+# run.sh・compare.mjs・patches/ は branch の一番上の directory に置く。
+name: Verify Hammerspoon 2 changes
+on:
+  push:
+    branches: [verify-hs2]
+permissions:
+  contents: read
+env:
+  # Hammerspoon/Hammerspoon2 main, 2027-01-02
+  UPSTREAM_SHA: f3fcfae6dd1de43fe9531308b9c8ad320135a9d4
+defaults:
+  run:
+    shell: bash
+jobs:
+  # 最初に、変更を入れない Hammerspoon 2 で小さい test suite を 1 つだけ実行し、runner で test が始まることを確かめる。
+  smoke:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - &checkout_self
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: verify
+          persist-credentials: false
+      - &checkout_upstream
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Hammerspoon/Hammerspoon2
+          ref: ${{ env.UPSTREAM_SHA }}
+          path: hs2
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+          package-manager-cache: false
+      - &prepare
+        name: Prepare
+        working-directory: hs2
+        run: bash ../verify/run.sh prepare
+      - name: Run one small suite
+        working-directory: hs2
+        run: |
+          bash ../verify/run.sh test smoke HSHashIntegrationTests
+          node ../verify/compare.mjs "Smoke test, unmodified main" "$RUNNER_TEMP/results/smoke.xcresult" "$RUNNER_TEMP/results/smoke.xcresult"
+
+  # 「変更前」は、追加した test だけを入れた main。「変更後」は、それに残りの差分を加えたもの。
+  app-tests:
+    name: app tests / ${{ matrix.change }}
+    needs: smoke
+    runs-on: xcode-27
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - change: task-unread-pipe-hang
+            suites: HSTaskIntegrationTests HSTaskReaperTests
+            added: testLargeOutputWithoutCallback
+            fails_before: testLargeOutputWithoutCallback
+          - change: task-utf8-chunk
+            suites: HSTaskIntegrationTests HSTaskReaperTests HSFSFileTests
+            added: testSplitCharacter,testRunInvalidUTF8
+            fails_before: testSplitCharacter,testRunInvalidUTF8
+          # JSCallback は callback を持つ全部の module が使うので、全部の test を実行する。
+          - change: hotkey-callback
+            suites: ""
+            added: testCallbackIsStoredOnOwnerWrapper,testTransferOwnershipMovesStoredCallback,testCallbackClosingOverOwnerIsCollected
+            fails_before: testCallbackIsStoredOnOwnerWrapper,testTransferOwnershipMovesStoredCallback
+          - change: space-windowids
+            suites: HSSpacesTests
+            added: testWindowIDsOnlyNormalLayer
+            fails_before: ""
+          - change: scroll-sign-doc
+            suites: HSEventTapTests
+            added: testMakeScrollWheelEventDeltas
+            fails_before: ""
+    env:
+      CHANGE: ${{ matrix.change }}
+      SUITES: ${{ matrix.suites }}
+      ADDED: ${{ matrix.added }}
+      FAILS_BEFORE: ${{ matrix.fails_before }}
+    steps:
+      - *checkout_self
+      - *checkout_upstream
+      - *node
+      - *prepare
+      - name: Before (only the added tests)
+        working-directory: hs2
+        run: |
+          git apply "../verify/patches/$CHANGE.tests.patch"
+          # shellcheck disable=SC2086
+          bash ../verify/run.sh test before $SUITES
+      - name: After (the whole change)
+        working-directory: hs2
+        run: |
+          git apply "../verify/patches/$CHANGE.source.patch"
+          # shellcheck disable=SC2086
+          bash ../verify/run.sh test after $SUITES
+      - name: Compare
+        if: always()
+        run: |
+          node verify/compare.mjs "$CHANGE" "$RUNNER_TEMP/results/before.xcresult" "$RUNNER_TEMP/results/after.xcresult" \
+            --added "$ADDED" --fails-before "$FAILS_BEFORE"
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-${{ matrix.change }}
+          path: ${{ runner.temp }}/results/*.log
+          retention-days: 14
+
+  # 提出先の CI の Docs Test と同じ command と、scripts/ の test。
+  docs:
+    name: docs test / ${{ matrix.change }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        change: [none, task-unread-pipe-hang, task-utf8-chunk, hotkey-callback, space-windowids, scroll-sign-doc]
+    env:
+      CHANGE: ${{ matrix.change }}
+    steps:
+      - *checkout_self
+      - *checkout_upstream
+      - *node
+      - name: Apply the change
+        if: matrix.change != 'none'
+        working-directory: hs2
+        run: git apply "../verify/patches/$CHANGE.tests.patch" "../verify/patches/$CHANGE.source.patch"
+      - name: Test docs and scripts
+        working-directory: hs2
+        run: |
+          npm ci
+          npm run test:scripts
+          bash scripts/docs-test-ci.sh

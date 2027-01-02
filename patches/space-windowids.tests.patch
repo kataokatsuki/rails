@@ -1,0 +1,46 @@
+diff --git a/Hammerspoon 2Tests/IntegrationTests/HSSpacesIntegrationTests.swift b/Hammerspoon 2Tests/IntegrationTests/HSSpacesIntegrationTests.swift
+index d94b8dcf..2cbcc2fa 100644
+--- a/Hammerspoon 2Tests/IntegrationTests/HSSpacesIntegrationTests.swift	
++++ b/Hammerspoon 2Tests/IntegrationTests/HSSpacesIntegrationTests.swift	
+@@ -210,6 +210,41 @@ struct HSSpacesTests {
+             #expect(!harness.hasException)
+         }
+ 
++        @Test("windowIDs() includes normal windows but not floating ones")
++        func testWindowIDsOnlyNormalLayer() async throws {
++            func show(level: NSWindow.Level) -> NSWindow {
++                let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 200, height: 100),
++                                      styleMask: [.titled], backing: .buffered, defer: false)
++                window.isReleasedWhenClosed = false
++                window.level = level
++                window.orderFrontRegardless()
++                return window
++            }
++            let normal = show(level: .normal)
++            defer { normal.close() }
++            let floating = show(level: .floating)
++            defer { floating.close() }
++
++            // Wait until SkyLight lists both windows on one space, so leaving the floating one out
++            // is windowIDs()'s doing
++            let skyLight = try #require(HSSkyLight.shared)
++            let shown = [normal, floating].map { CGWindowID($0.windowNumber) }
++            let harness = makeHarness()
++            var found: HSSkyLight.SpaceID?
++            _ = await harness.waitForAsync(timeout: 5) {
++                found = skyLight.spaces(forWindow: shown[0]).first {
++                    Set(skyLight.windows(onSpace: $0)).isSuperset(of: shown)
++                }
++                return found != nil
++            }
++            let spaceID = try #require(found, "the test windows didn't appear on a space")
++
++            harness.eval("var ids = hs.screen.spaceForID(\(spaceID)).windowIDs()")
++            harness.expectTrue("ids.includes(\(normal.windowNumber))")
++            harness.expectTrue("!ids.includes(\(floating.windowNumber))")
++            #expect(!harness.hasException)
++        }
++
+         @Test("toJSON() describes a space")
+         func testToJSON() {
+             let harness = makeHarness()

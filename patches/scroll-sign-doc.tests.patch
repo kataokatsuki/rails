@@ -1,0 +1,20 @@
+diff --git a/Hammerspoon 2Tests/IntegrationTests/HSEventTapIntegrationTests.swift b/Hammerspoon 2Tests/IntegrationTests/HSEventTapIntegrationTests.swift
+index a1c889e6..13af417f 100644
+--- a/Hammerspoon 2Tests/IntegrationTests/HSEventTapIntegrationTests.swift	
++++ b/Hammerspoon 2Tests/IntegrationTests/HSEventTapIntegrationTests.swift	
+@@ -654,6 +654,15 @@ struct HSEventTapTests {
+             #expect(!harness.hasException)
+         }
+ 
++        @Test("makeScrollWheelEvent keeps the sign of its deltas", arguments: [1, -1])
++        func testMakeScrollWheelEventDeltas(sign: Int) {
++            let harness = makeHarness()
++            harness.eval("var evt = hs.eventtap.makeScrollWheelEvent(\(2 * sign), \(3 * sign), 500, 400)")
++            #expect(harness.evalInt("evt.scrollingDeltaX") == 2 * sign)
++            #expect(harness.evalInt("evt.scrollingDeltaY") == 3 * sign)
++            #expect(!harness.hasException)
++        }
++
+         // MARK: System keys
+         //
+         // These only build and decode events - posting them would play/pause media or change the

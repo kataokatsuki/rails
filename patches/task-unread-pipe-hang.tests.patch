@@ -1,0 +1,33 @@
+diff --git a/Hammerspoon 2Tests/IntegrationTests/HSTaskIntegrationTests.swift b/Hammerspoon 2Tests/IntegrationTests/HSTaskIntegrationTests.swift
+index f4bf5b9a..1e5da994 100644
+--- a/Hammerspoon 2Tests/IntegrationTests/HSTaskIntegrationTests.swift	
++++ b/Hammerspoon 2Tests/IntegrationTests/HSTaskIntegrationTests.swift	
+@@ -161,6 +161,28 @@ import JavaScriptCore
+         #expect(await harness.waitForTasksToComplete(), "The task should finish")
+     }
+ 
++    @Test("A task without an output callback finishes when it writes more than the pipe buffer")
++    func testLargeOutputWithoutCallback() async {
++        let harness = JSTestHarness()
++        harness.loadModule(HSTaskModule.self, as: "task")
++
++        var exitCode: Int?
++        harness.registerCallback("onFinish") { (code: Int) in
++            exitCode = code
++        }
++
++        // Much larger than a pipe's buffer, so writing it would block if nothing read the pipe
++        harness.eval("""
++        hs.task.create('/bin/sh', ['-c', 'head -c 1048576 /dev/zero && head -c 1048576 /dev/zero >&2'], function(code) {
++            onFinish(code);
++        }).start();
++        """)
++
++        let success = await harness.waitForAsync(timeout: 5.0) { exitCode != nil }
++        #expect(success, "Task termination callback should fire")
++        #expect(exitCode == 0)
++    }
++
+     // MARK: - Task State Tests
+ 
+     @Test("isRunning reflects task state correctly")

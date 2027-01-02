@@ -1,0 +1,42 @@
+diff --git a/Hammerspoon 2/Modules/hs.task/HSTask.swift b/Hammerspoon 2/Modules/hs.task/HSTask.swift
+index 4a1c2ea9..bc109459 100644
+--- a/Hammerspoon 2/Modules/hs.task/HSTask.swift	
++++ b/Hammerspoon 2/Modules/hs.task/HSTask.swift	
+@@ -343,13 +343,7 @@ import JavaScriptCoreExtras
+             process.currentDirectoryURL = URL(fileURLWithPath: workingDir)
+         }
+ 
+-        // Set up pipes for stdin, stdout, stderr
+-        let stdoutPipe = Pipe()
+-        let stderrPipe = Pipe()
+         let stdinPipe = Pipe()
+-
+-        process.standardOutput = stdoutPipe
+-        process.standardError = stderrPipe
+         process.standardInput = stdinPipe
+ 
+         // If the task exits without reading all its input, writing to stdin must fail with
+@@ -357,13 +351,21 @@ import JavaScriptCoreExtras
+         _ = fcntl(stdinPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+ 
+         self.process = process
+-        self.stdoutPipe = stdoutPipe
+-        self.stderrPipe = stderrPipe
+         self.stdinPipe = stdinPipe
+ 
+         // Set up streaming callbacks if provided
+         if onOutput != nil && onOutput?.value != nil {
++            let stdoutPipe = Pipe()
++            let stderrPipe = Pipe()
++            process.standardOutput = stdoutPipe
++            process.standardError = stderrPipe
++            self.stdoutPipe = stdoutPipe
++            self.stderrPipe = stderrPipe
+             setupStreamingCallbacks(stdout: stdoutPipe, stderr: stderrPipe)
++        } else {
++            // Not a pipe, because nothing would read it, so the task would block once it was full
++            process.standardOutput = FileHandle.nullDevice
++            process.standardError = FileHandle.nullDevice
+         }
+ 
+         // Set up termination handler.

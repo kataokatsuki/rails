@@ -1,0 +1,103 @@
+diff --git a/Hammerspoon 2/Modules/hs.filesystem/HSFile.swift b/Hammerspoon 2/Modules/hs.filesystem/HSFile.swift
+index 3204c6f2..69f81403 100644
+--- a/Hammerspoon 2/Modules/hs.filesystem/HSFile.swift	
++++ b/Hammerspoon 2/Modules/hs.filesystem/HSFile.swift	
+@@ -604,8 +604,9 @@ import Darwin
+     }
+ 
+     /// If `bytes` ends part-way through a multi-byte UTF-8 sequence, returns how many trailing bytes
+-    /// belong to that incomplete sequence and how long the complete sequence would be.
+-    private static func incompleteUTF8Tail(_ bytes: [UInt8]) -> (present: Int, needed: Int)? {
++    /// belong to that incomplete sequence and how long the complete sequence would be. `bytes` must
++    /// not be empty.
++    static func incompleteUTF8Tail(_ bytes: [UInt8]) -> (present: Int, needed: Int)? {
+         for present in 1...min(3, bytes.count) {
+             let byte = bytes[bytes.count - present]
+             if byte & 0xC0 == 0x80 { continue }   // continuation byte; keep looking for the lead
+diff --git a/Hammerspoon 2/Modules/hs.task/HSTask.swift b/Hammerspoon 2/Modules/hs.task/HSTask.swift
+index 4a1c2ea9..5953a1be 100644
+--- a/Hammerspoon 2/Modules/hs.task/HSTask.swift	
++++ b/Hammerspoon 2/Modules/hs.task/HSTask.swift	
+@@ -235,6 +235,10 @@ import JavaScriptCoreExtras
+     private var stdoutEOF = true
+     private var stderrEOF = true
+ 
++    // A read can end part-way through a multi-byte character. Its bytes wait here, keyed by
++    // stream, for the read that has the rest of them.
++    private var incompleteOutput: [String: [UInt8]] = [:]
++
+     // Entered by start() and left once the process has exited (or failed to launch), so
+     // blockUntilExit() can wait for that without polling. Process calls its terminationHandler
+     // off the main thread, which is what makes this work while blockUntilExit() blocks it.
+@@ -590,22 +594,15 @@ import JavaScriptCoreExtras
+                 handle.readabilityHandler = nil
+                 Task { @MainActor [weak self] in
+                     guard let self = self else { return }
++                    self.deliverOutput(Data(), from: "stdout", atEOF: true)
+                     self.stdoutEOF = true
+                     self.callTerminationCallbackIfReady()
+                 }
+                 return
+             }
+-            guard let output = String(data: data, encoding: .utf8) else { return }
+ 
+             Task { @MainActor [weak self] in
+-                guard let self = self else { return }
+-                guard let cb = self.onOutput?.value, !cb.isUndefined else { return }
+-                guard let context = cb.context else { return }
+-                cb.call(withArguments: ["stdout", output])
+-                if let exception = context.exception, !exception.isUndefined {
+-                    AKError("hs.task: Error in streaming callback: \(exception.toString() ?? "unknown error")")
+-                    context.exception = nil
+-                }
++                self?.deliverOutput(data, from: "stdout")
+             }
+         }
+ 
+@@ -617,26 +614,37 @@ import JavaScriptCoreExtras
+                 handle.readabilityHandler = nil
+                 Task { @MainActor [weak self] in
+                     guard let self = self else { return }
++                    self.deliverOutput(Data(), from: "stderr", atEOF: true)
+                     self.stderrEOF = true
+                     self.callTerminationCallbackIfReady()
+                 }
+                 return
+             }
+-            guard let output = String(data: data, encoding: .utf8) else { return }
+ 
+             Task { @MainActor [weak self] in
+-                guard let self = self else { return }
+-                guard let cb = self.onOutput?.value, !cb.isUndefined else { return }
+-                guard let context = cb.context else { return }
+-                cb.call(withArguments: ["stderr", output])
+-                if let exception = context.exception, !exception.isUndefined {
+-                    AKError("hs.task: Error in streaming callback: \(exception.toString() ?? "unknown error")")
+-                    context.exception = nil
+-                }
++                self?.deliverOutput(data, from: "stderr")
+             }
+         }
+     }
+ 
++    // Bytes that aren't valid UTF-8 are replaced with U+FFFD, rather than losing the output they're in
++    private func deliverOutput(_ data: Data, from stream: String, atEOF: Bool = false) {
++        var bytes = (incompleteOutput.removeValue(forKey: stream) ?? []) + data
++        if !atEOF, let tail = HSFile.incompleteUTF8Tail(bytes) {
++            incompleteOutput[stream] = Array(bytes.suffix(tail.present))
++            bytes.removeLast(tail.present)
++        }
++        guard !bytes.isEmpty else { return }
++
++        guard let cb = onOutput?.value, !cb.isUndefined else { return }
++        guard let context = cb.context else { return }
++        cb.call(withArguments: [stream, String(decoding: bytes, as: UTF8.self)])
++        if let exception = context.exception, !exception.isUndefined {
++            AKError("hs.task: Error in streaming callback: \(exception.toString() ?? "unknown error")")
++            context.exception = nil
++        }
++    }
++
+     private func callTerminationCallbackIfReady() {
+         guard state == .running, processExited && stdoutEOF && stderrEOF else { return }
+         defer {

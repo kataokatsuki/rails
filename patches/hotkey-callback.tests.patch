@@ -1,0 +1,58 @@
+diff --git a/Hammerspoon 2Tests/IntegrationTests/JSCallbackTests.swift b/Hammerspoon 2Tests/IntegrationTests/JSCallbackTests.swift
+index 5474ca52..8c502e49 100644
+--- a/Hammerspoon 2Tests/IntegrationTests/JSCallbackTests.swift	
++++ b/Hammerspoon 2Tests/IntegrationTests/JSCallbackTests.swift	
+@@ -39,4 +39,53 @@ struct JSCallbackTests {
+ 
+         #expect(callback == nil)
+     }
++
++    @Test("A callback is stored on its owner's JS wrapper until it's detached")
++    func testCallbackIsStoredOnOwnerWrapper() throws {
++        let harness = JSTestHarness()
++        let owner = NSObject()
++        harness.context.setObject(owner, forKeyedSubscript: "owner" as NSString)
++        let stored = "Object.values(owner[Symbol.for('hs.callbacks')])"
++
++        let callback = try #require(JSCallback(value: harness.context.evaluateScript("globalThis.fn = () => 42"), owner: owner))
++        harness.expectTrue("\(stored).length === 1 && \(stored)[0] === fn")
++
++        callback.detach(from: owner)
++        harness.expectTrue("\(stored).length === 0")
++    }
++
++    @Test("Transferring a callback moves it to the new owner's JS wrapper")
++    func testTransferOwnershipMovesStoredCallback() throws {
++        let harness = JSTestHarness()
++        let oldOwner = NSObject()
++        let newOwner = NSObject()
++        harness.context.setObject(oldOwner, forKeyedSubscript: "oldOwner" as NSString)
++        harness.context.setObject(newOwner, forKeyedSubscript: "newOwner" as NSString)
++
++        let callback = try #require(JSCallback(value: harness.context.evaluateScript("() => 42"), owner: oldOwner))
++        callback.transferOwnership(from: oldOwner, to: newOwner)
++
++        harness.expectTrue("Object.keys(oldOwner[Symbol.for('hs.callbacks')]).length === 0")
++        harness.expectTrue("Object.keys(newOwner[Symbol.for('hs.callbacks')]).length === 1")
++        callback.detach(from: newOwner)
++    }
++
++    @Test("A callback that closes over its owner doesn't keep it alive")
++    func testCallbackClosingOverOwnerIsCollected() {
++        let harness = JSTestHarness()
++        weak var weakOwner: NSObject?
++        var callback: JSCallback?
++        autoreleasepool {
++            let owner = NSObject()
++            weakOwner = owner
++            harness.context.setObject(owner, forKeyedSubscript: "owner" as NSString)
++            callback = JSCallback(value: harness.context.evaluateScript("(owner => () => owner)(owner)"), owner: owner)
++            harness.eval("delete globalThis.owner")
++            #expect(callback?.value != nil)
++        }
++
++        harness.collectGarbage()
++        #expect(weakOwner == nil)
++        callback = nil
++    }
+ }

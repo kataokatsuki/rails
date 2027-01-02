@@ -1,0 +1,32 @@
+diff --git a/Hammerspoon 2/Modules/hs.eventtap/HSEventTapModule.swift b/Hammerspoon 2/Modules/hs.eventtap/HSEventTapModule.swift
+index 23e7527a..cf51b5b9 100644
+--- a/Hammerspoon 2/Modules/hs.eventtap/HSEventTapModule.swift	
++++ b/Hammerspoon 2/Modules/hs.eventtap/HSEventTapModule.swift	
+@@ -226,8 +226,8 @@ import Carbon
+     /// Coordinates are in **Hammerspoon screen coordinates** (top-left origin, y increases downward).
+     ///
+     /// - Parameters:
+-    ///   - deltaX: Horizontal scroll amount in lines (positive = right)
+-    ///   - deltaY: Vertical scroll amount in lines (positive = down)
++    ///   - deltaX: Horizontal scroll amount in lines (positive = left)
++    ///   - deltaY: Vertical scroll amount in lines (positive = up)
+     ///   - x: Horizontal position in Hammerspoon screen coordinates
+     ///   - y: Vertical position in Hammerspoon screen coordinates
+     /// - Returns: An HSEventTapEvent, or null if the event could not be created
+@@ -388,13 +388,13 @@ import Carbon
+     /// Coordinates are in **Hammerspoon screen coordinates** (top-left origin, y increases downward).
+     ///
+     /// - Parameters:
+-    ///   - deltaX: Horizontal scroll amount in lines (positive = right)
+-    ///   - deltaY: Vertical scroll amount in lines (positive = down)
++    ///   - deltaX: Horizontal scroll amount in lines (positive = left)
++    ///   - deltaY: Vertical scroll amount in lines (positive = up)
+     ///   - x: Horizontal position in Hammerspoon screen coordinates
+     ///   - y: Vertical position in Hammerspoon screen coordinates
+     /// - Example:
+     /// ```js
+-    /// hs.eventtap.scrollWheel(0, 3, 500, 400)  // Scroll down 3 lines
++    /// hs.eventtap.scrollWheel(0, -3, 500, 400)  // Scroll down 3 lines
+     /// ```
+     @objc func scrollWheel(_ deltaX: Double, _ deltaY: Double, _ x: Double, _ y: Double)
+ 
